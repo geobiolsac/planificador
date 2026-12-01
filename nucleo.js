@@ -391,10 +391,41 @@ function rmpVivas(doc) {
     .sort(porCreacion('ts'));
 }
 function escH(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+
+/* ---------------- Formato tipo WhatsApp ----------------
+   *negrita*  _cursiva_  ~tachado~ (combinables) y viñetas: una línea que empieza con "* ", "- " o "• " se ve con "•".
+   El texto se guarda tal cual lo escribes; el formato es solo al mostrarlo. */
+var WA = [['\\*', 'b'], ['_', 'i'], ['~', 's']];
+function waRe(m) { return new RegExp('(^|[\\s(¡¿"\'«>])' + m + '(?=\\S)([^\\n]*?\\S)' + m + '(?=$|[\\s.,;:!?)"\'»<])', 'gm'); }
+function waHtml(t) {
+  var s = escH(String(t || '')).replace(/^([ \t]*)[*\-•][ \t]+/gm, '$1• ');
+  WA.forEach(function (p) { s = s.replace(waRe(p[0]), '$1<' + p[1] + '>$2</' + p[1] + '>'); });
+  return s;
+}
+function waPlano(t) {
+  var s = String(t || '');
+  WA.forEach(function (p) { s = s.replace(waRe(p[0]), '$1$2'); });
+  return s;
+}
+/* Al dar Enter en una lista ("1. algo" o "* algo"), la línea nueva sigue la lista; Enter en una línea de lista vacía la termina.
+   Llamar en el evento input del textarea. Devuelve true si cambió el texto. */
+function continuarLista(ta) {
+  var v = ta.value, c = ta.selectionStart;
+  if (c < 1 || v[c - 1] !== '\n' || ta.selectionEnd !== c) return false;
+  var ini = v.lastIndexOf('\n', c - 2) + 1, linea = v.slice(ini, c - 1), m, sig = null;
+  if ((m = /^(\s*)(\d+)([.)])\s+(.*)$/.exec(linea))) sig = { vacia: !m[4].trim(), txt: m[1] + (+m[2] + 1) + m[3] + ' ' };
+  else if ((m = /^(\s*)([*\-•])\s+(.*)$/.exec(linea))) sig = { vacia: !m[3].trim(), txt: m[1] + m[2] + ' ' };
+  if (!sig) return false;
+  if (sig.vacia) { ta.value = v.slice(0, ini) + v.slice(c); ta.selectionStart = ta.selectionEnd = ini; }
+  else { ta.value = v.slice(0, c) + sig.txt + v.slice(c); ta.selectionStart = ta.selectionEnd = c + sig.txt.length; }
+  return true;
+}
+
+function rmpPlano(t) { return rmpLimpio(waPlano(t)); }
 function rmpAHtml(lineas) {
   var li = lineas.map(function (t) {
     var m = /^([^:]{1,80}):\s*([\s\S]*)$/.exec(t);
-    return '<li>' + (m ? '<b>' + escH(m[1]) + ':</b> ' + escH(m[2]) : escH(t)) + '</li>';
+    return '<li>' + (m ? '<b>' + waHtml(m[1]) + ':</b> ' + waHtml(m[2]) : waHtml(t)) + '</li>';
   }).join('');
   return '<html><head><meta charset="utf-8"></head><body><h1>' + RMP_TITULO + '</h1><p>' + escH(RMP_INTRO) + '</p><ol>' + li + '</ol></body></html>';
 }
@@ -426,7 +457,7 @@ async function rmpSincronizar(doc, io, t) {
   var r = { importadas: 0, cambiadas: 0, hechas: 0, escrito: false };
   var enDoc = rmpDesdeHtml(await io.exportar());
   var visto = (doc.extra && doc.extra.rmpVisto && doc.extra.rmpVisto.lineas) || null;
-  var deTexto = function (l) { return rmpVivas(doc).filter(function (n) { return rmpLimpio(n.text) === l; })[0]; };
+  var deTexto = function (l) { return rmpVivas(doc).filter(function (n) { return rmpPlano(n.text) === l; })[0]; };
   var nueva = function (l, i) { poner(doc.notes, { id: uid() + i, chat: RMP_CHAT, ts: t + i, text: l, media: [], emoji: '', color: '' }, t); r.importadas++; };
   if (!visto) {
     enDoc.forEach(function (l, i) { if (!deTexto(l)) nueva(l, i); });
@@ -443,8 +474,9 @@ async function rmpSincronizar(doc, io, t) {
     quitadas.forEach(function (l) { var n = deTexto(l); if (n) { poner(doc.notes, Object.assign({}, n, { hecho: t }), t); r.hechas++; } });
     agregadas.forEach(function (l, i) { if (!deTexto(l)) nueva(l, i); });
   }
-  var deseado = rmpVivas(doc).map(function (n) { return rmpLimpio(n.text); });
-  if (!igual(deseado, enDoc)) { await io.escribir(rmpAHtml(deseado)); r.escrito = true; }
+  var vivas = rmpVivas(doc);
+  var deseado = vivas.map(function (n) { return rmpPlano(n.text); });   // se compara sin * _ ~; el Doc recibe el formato real
+  if (!igual(deseado, enDoc)) { await io.escribir(rmpAHtml(vivas.map(function (n) { return rmpLimpio(n.text); }))); r.escrito = true; }
   doc.extra = doc.extra || {};
   doc.extra.rmpVisto = { lineas: deseado, t: t };
   return r;
@@ -457,7 +489,8 @@ var N = {
   fusionar: fusionar, datos: datos,
   desdeAgendaV1: desdeAgendaV1, aAgendaV1: aAgendaV1, desdePlanificador: desdePlanificador, aPlanificador: aPlanificador,
   importar: importar, lunADom: lunADom, domALun: domALun,
-  RMP_CHAT: RMP_CHAT, asegurarRMP: asegurarRMP, rmpVivas: rmpVivas, rmpLimpio: rmpLimpio, rmpAHtml: rmpAHtml, rmpDesdeHtml: rmpDesdeHtml, rmpSincronizar: rmpSincronizar
+  RMP_CHAT: RMP_CHAT, asegurarRMP: asegurarRMP, rmpVivas: rmpVivas, rmpLimpio: rmpLimpio, rmpAHtml: rmpAHtml, rmpDesdeHtml: rmpDesdeHtml, rmpSincronizar: rmpSincronizar,
+  waHtml: waHtml, waPlano: waPlano, continuarLista: continuarLista
 };
 if (typeof module !== 'undefined' && module.exports) module.exports = N; else raiz.Nucleo = N;
 })(typeof window !== 'undefined' ? window : this);
