@@ -203,7 +203,16 @@ function fusionar(a, b) {
     Object.keys(m).forEach(function (k) { r.dayNotes[k] = k in r.dayNotes ? ganaPorHora(r.dayNotes[k], m[k], r.dayNotes[k].updatedAt || 0, m[k].updatedAt || 0) : m[k]; });
   });
   r.dayNotes = copia(r.dayNotes);
-  r.extra = Object.assign({}, b.extra, a.extra);
+  /* extra: si los dos tienen el valor con hora {t}, gana el más reciente; si no, el de a. */
+  r.extra = {};
+  var ea = a.extra || {}, eb = b.extra || {};
+  Object.keys(ea).concat(Object.keys(eb)).forEach(function (k) {
+    var x = ea[k], y = eb[k];
+    if (!(k in ea)) r.extra[k] = copia(y);
+    else if (!(k in eb)) r.extra[k] = copia(x);
+    else if (x && y && typeof x.t === 'number' && typeof y.t === 'number') r.extra[k] = copia(ganaPorHora(x, y, x.t, y.t));
+    else r.extra[k] = copia(x);
+  });
   return r;
 }
 /* Solo los datos que se sincronizan (sin settings ni nada local). */
@@ -363,13 +372,92 @@ function importar(j, t0) {
   throw new Error('Formato de respaldo desconocido');
 }
 
+/* ---------------- RMP (Resumen Matutino Pendientes) ----------------
+   Los pendientes del RMP son las notas del chat "rmp". El Doc de Google es un espejo con el mismo formato
+   de siempre (título, párrafo, lista numerada "Tema: texto") que lee el resumen de las 5:58.
+   Si editas el Doc a mano, rmpSincronizar importa tus cambios antes de reescribirlo. */
+var RMP_CHAT = 'rmp';
+var RMP_TITULO = 'Pendientes';
+var RMP_INTRO = 'Lista que lee el Resumen matutino cada día de lunes a viernes. Un pendiente por línea numerada, con su tema al inicio. Para quitar uno, bórralo.';
+function asegurarRMP(doc) {
+  doc.chats = doc.chats || [];
+  if (!doc.chats.some(function (c) { return c.id === RMP_CHAT; }))
+    doc.chats.push(sellar({ id: RMP_CHAT, name: 'RMP · pendientes', emoji: '📋', color: '#B8860B', createdAt: 1, updatedAt: 1 }, 1));
+  return doc;
+}
+function rmpLimpio(t) { return String(t || '').replace(/\s+/g, ' ').replace(/^\d+\s*[.)]\s*/, '').trim(); }
+function rmpVivas(doc) {
+  return vivos(doc.notes).filter(function (n) { return n.chat === RMP_CHAT && !(vDone(n.hecho) > 0) && rmpLimpio(n.text); })
+    .sort(porCreacion('ts'));
+}
+function escH(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+function rmpAHtml(lineas) {
+  var li = lineas.map(function (t) {
+    var m = /^([^:]{1,80}):\s*([\s\S]*)$/.exec(t);
+    return '<li>' + (m ? '<b>' + escH(m[1]) + ':</b> ' + escH(m[2]) : escH(t)) + '</li>';
+  }).join('');
+  return '<html><head><meta charset="utf-8"></head><body><h1>' + RMP_TITULO + '</h1><p>' + escH(RMP_INTRO) + '</p><ol>' + li + '</ol></body></html>';
+}
+var ENT = { aacute: 'á', eacute: 'é', iacute: 'í', oacute: 'ó', uacute: 'ú', Aacute: 'Á', Eacute: 'É', Iacute: 'Í', Oacute: 'Ó', Uacute: 'Ú',
+  ntilde: 'ñ', Ntilde: 'Ñ', uuml: 'ü', Uuml: 'Ü', iexcl: '¡', iquest: '¿', laquo: '«', raquo: '»', ndash: '–', mdash: '—', hellip: '…',
+  ldquo: '“', rdquo: '”', lsquo: '‘', rsquo: '’', deg: '°', times: '×', middot: '·', bull: '•', euro: '€', ordm: 'º', ordf: 'ª', apos: "'" };
+function desEnt(s) {
+  s = s.replace(/&([A-Za-z]+);/g, function (m, n) { return n in ENT ? ENT[n] : m; });
+  return s.replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+    .replace(/&#(\d+);/g, function (_, n) { return String.fromCodePoint(+n); })
+    .replace(/&#x([0-9a-f]+);/gi, function (_, n) { return String.fromCodePoint(parseInt(n, 16)); })
+    .replace(/&amp;/g, '&');
+}
+/* Líneas del Doc (exportado como HTML). Si no hay lista, toma los párrafos que empiezan con "N.". */
+function rmpDesdeHtml(html) {
+  var out = [], m, re = /<li\b[^>]*>([\s\S]*?)<\/li>/gi;
+  var txt = function (x) { return rmpLimpio(desEnt(x.replace(/<[^>]+>/g, ''))); };
+  while ((m = re.exec(html))) { var t = txt(m[1]); if (t) out.push(t); }
+  if (!out.length) {
+    re = /<p\b[^>]*>([\s\S]*?)<\/p>/gi;
+    while ((m = re.exec(html))) { var raw = desEnt(m[1].replace(/<[^>]+>/g, '')).trim(); if (/^\d+\s*[.)]\s/.test(raw)) out.push(rmpLimpio(raw)); }
+  }
+  return out;
+}
+/* io = {exportar: async () => html del Doc, escribir: async html => void}. Cambia doc y devuelve el resumen. */
+async function rmpSincronizar(doc, io, t) {
+  t = t || ahora();
+  asegurarRMP(doc);
+  var r = { importadas: 0, cambiadas: 0, hechas: 0, escrito: false };
+  var enDoc = rmpDesdeHtml(await io.exportar());
+  var visto = (doc.extra && doc.extra.rmpVisto && doc.extra.rmpVisto.lineas) || null;
+  var deTexto = function (l) { return rmpVivas(doc).filter(function (n) { return rmpLimpio(n.text) === l; })[0]; };
+  var nueva = function (l, i) { poner(doc.notes, { id: uid() + i, chat: RMP_CHAT, ts: t + i, text: l, media: [], emoji: '', color: '' }, t); r.importadas++; };
+  if (!visto) {
+    enDoc.forEach(function (l, i) { if (!deTexto(l)) nueva(l, i); });
+  } else if (!igual(visto, enDoc)) {
+    var quitadas = visto.filter(function (l) { return enDoc.indexOf(l) < 0; });
+    var agregadas = enDoc.filter(function (l) { return visto.indexOf(l) < 0; });
+    // Seguro: si desaparece de golpe más de la mitad (Doc vaciado o con otro formato), no marco nada como hecho.
+    if (quitadas.length > 3 && quitadas.length > visto.length / 2)
+      throw new Error('En el Doc RMP desaparecieron ' + quitadas.length + ' pendientes de golpe; no los marqué como hechos. Revisa el Doc.');
+    agregadas.slice().forEach(function (l) {             // texto cambiado en la misma posición
+      var antes = visto[enDoc.indexOf(l)], qi = quitadas.indexOf(antes), n = antes !== undefined && qi > -1 ? deTexto(antes) : null;
+      if (n) { poner(doc.notes, Object.assign({}, n, { text: l }), t); r.cambiadas++; quitadas.splice(qi, 1); agregadas.splice(agregadas.indexOf(l), 1); }
+    });
+    quitadas.forEach(function (l) { var n = deTexto(l); if (n) { poner(doc.notes, Object.assign({}, n, { hecho: t }), t); r.hechas++; } });
+    agregadas.forEach(function (l, i) { if (!deTexto(l)) nueva(l, i); });
+  }
+  var deseado = rmpVivas(doc).map(function (n) { return rmpLimpio(n.text); });
+  if (!igual(deseado, enDoc)) { await io.escribir(rmpAHtml(deseado)); r.escrito = true; }
+  doc.extra = doc.extra || {};
+  doc.extra.rmpVisto = { lineas: deseado, t: t };
+  return r;
+}
+
 var N = {
   SCHEMA: SCHEMA, uid: uid, ahora: ahora, copia: copia, ds: ds, pd: pd, vivo: vivo, vivos: vivos, horaDeId: horaDeId,
   nuevo: nuevo, sellar: sellar, poner: poner, borrar: borrar, restaurar: restaurar, marcar: marcar, cambiarDia: cambiarDia, ponerNotaDia: ponerNotaDia,
   ocurre: ocurre, ocurrencia: ocurrencia, itemsEn: itemsEn, hecho: hecho,
   fusionar: fusionar, datos: datos,
   desdeAgendaV1: desdeAgendaV1, aAgendaV1: aAgendaV1, desdePlanificador: desdePlanificador, aPlanificador: aPlanificador,
-  importar: importar, lunADom: lunADom, domALun: domALun
+  importar: importar, lunADom: lunADom, domALun: domALun,
+  RMP_CHAT: RMP_CHAT, asegurarRMP: asegurarRMP, rmpVivas: rmpVivas, rmpLimpio: rmpLimpio, rmpAHtml: rmpAHtml, rmpDesdeHtml: rmpDesdeHtml, rmpSincronizar: rmpSincronizar
 };
 if (typeof module !== 'undefined' && module.exports) module.exports = N; else raiz.Nucleo = N;
 })(typeof window !== 'undefined' ? window : this);

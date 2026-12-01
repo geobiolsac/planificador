@@ -56,6 +56,29 @@ button{cursor:pointer;background:none;border:none}
 .sync-estado.err{color:#C0392B}
 #btnSync.girando{animation:gira 1s linear infinite}
 @keyframes gira{to{transform:rotate(360deg)}}
+.nt-wrap{display:grid;grid-template-columns:240px 1fr;height:100%;min-height:0}
+.nt-chats{border-right:1px solid var(--line);overflow:auto;padding:10px}
+.nt-chat{display:flex;gap:8px;align-items:center;padding:8px 10px;border-radius:var(--r);cursor:pointer;border-left:4px solid var(--c,var(--sage));margin-bottom:6px;background:var(--card)}
+.nt-chat.sel{outline:2px solid var(--signal)}
+.nt-chat .em{font-size:20px}.nt-chat .cnt{margin-left:auto;font-size:12px;color:var(--moss)}
+.nt-der{display:flex;flex-direction:column;min-height:0}
+.nt-hd{padding:10px 16px;border-bottom:1px solid var(--line);display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.nt-hd h2{font-size:17px;margin-right:auto}
+.nt-hd button,.nt-comp button{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:var(--r);padding:6px 10px;cursor:pointer;font:inherit;font-size:13px}
+.nt-lista{flex:1;overflow:auto;padding:12px 16px}
+.nt-dia{text-align:center;font-size:12px;color:var(--moss);margin:12px 0 6px;text-transform:capitalize}
+.nt-bub{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:6px 0;max-width:720px;border-left:4px solid var(--c,transparent)}
+.nt-bub.hecha{opacity:.5}.nt-bub.hecha .nt-tx{text-decoration:line-through}
+.nt-tx{white-space:pre-wrap;word-break:break-word}
+.nt-bub img{max-width:100%;max-height:320px;border-radius:6px;display:block;margin:4px 0;cursor:zoom-in}
+.nt-bub audio{width:280px;max-width:100%;margin:4px 0}
+.nt-pie{font-size:11px;color:var(--moss);display:flex;gap:10px;justify-content:flex-end;margin-top:4px}
+.nt-pie a{cursor:pointer;color:var(--signal)}
+.nt-chk{float:left;width:22px;height:22px;margin:0 8px 2px 0;border-radius:50%;border:2px solid var(--alert);background:none;cursor:pointer;color:#fff;font-size:12px;line-height:1}
+.nt-bub.hecha .nt-chk{background:var(--alert)}
+.nt-ph{font-size:12px;color:var(--moss);padding:6px 0}
+.nt-comp{border-top:1px solid var(--line);padding:8px 16px;display:flex;gap:8px;align-items:flex-end}
+.nt-comp textarea{flex:1;min-height:40px;max-height:160px;resize:vertical;border:1px solid var(--line);border-radius:var(--r);padding:8px;font:inherit;background:var(--card);color:var(--ink)}
 .todo-dia{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
 .todo-dia .mini-cita{display:inline-block;max-width:100%}
 .sem-hd .d .todo-dia{justify-content:center;margin-top:2px}
@@ -298,6 +321,7 @@ button{cursor:pointer;background:none;border:none}
     <button id="tabDia" role="tab" aria-selected="true">Día</button>
     <button id="tabSem" role="tab" aria-selected="false">Semana</button>
     <button id="tabMes" role="tab" aria-selected="false">Mes</button>
+    <button id="tabNotas" role="tab" aria-selected="false">Notas</button>
     <button id="tabSql" role="tab" aria-selected="false">SQL</button>
   </div>
   <div class="sync-wrap"><span class="sync-estado" id="syncEstado"></span>
@@ -337,6 +361,7 @@ button{cursor:pointer;background:none;border:none}
       <button id="btnSync2">🔄 Sincronizar</button>
       <button id="btnDesconectar">Desconectar</button>
     </div>
+    <button class="fbtn" id="btnOlvidarClave">Borrar la clave del selector del Doc RMP</button>
     <h4>Copia de seguridad</h4>
     <div class="info" id="ultimoBackup">Aún no has hecho una copia.</div>
     <div class="dosb">
@@ -515,6 +540,7 @@ function cargar(){
 }
 function guardar(){
   if(!hayStorage) return;
+  Nucleo.asegurarRMP(doc);
   try{
     localStorage.setItem(CLAVE_DOC,JSON.stringify(doc));
     localStorage.setItem(CLAVE_CFG,JSON.stringify(datos));
@@ -891,13 +917,91 @@ function render(){
   if(vista==='dia')renderDia();
   else if(vista==='sem')renderSemana();
   else if(vista==='mes')renderMes();
+  else if(vista==='notas')renderChats();
   else renderSql();
   renderMini();renderAgenda();renderNotas();
   document.getElementById('tabDia').setAttribute('aria-selected',vista==='dia');
   document.getElementById('tabSem').setAttribute('aria-selected',vista==='sem');
   document.getElementById('tabMes').setAttribute('aria-selected',vista==='mes');
   document.getElementById('tabSql').setAttribute('aria-selected',vista==='sql');
+  document.getElementById('tabNotas').setAttribute('aria-selected',vista==='notas');
 }
+
+/* ============ Notas: los mismos chats de la Agendapp ============ */
+/* El chat "📋 RMP" son los pendientes del Resumen matutino; su Doc de Google es un espejo. */
+var chatSel=localStorage.getItem('planificador_chat')||'rmp', borrador='', mediaURL={};
+function vivasDe(id){return Nucleo.vivos(doc.notes).filter(function(n){return (n.chat||'general')===id;}).sort(function(a,b){return a.ts-b.ts;});}
+function renderChats(){
+  Nucleo.asegurarRMP(doc);
+  var chats=Nucleo.vivos(doc.chats);
+  if(!chats.some(function(c){return c.id===chatSel;})) chatSel='rmp';
+  var c=chats.filter(function(x){return x.id===chatSel;})[0];
+  var esRMP=chatSel===Nucleo.RMP_CHAT, rid=doc.extra&&doc.extra.rmpDocId&&doc.extra.rmpDocId.id;
+  var h='<div class="nt-wrap"><div class="nt-chats">'+chats.map(function(x){
+    var ns=vivasDe(x.id).filter(function(n){return !(x.id===Nucleo.RMP_CHAT&&n.hecho>0);});
+    return '<div class="nt-chat'+(x.id===chatSel?' sel':'')+'" style="--c:'+esc(x.color||'')+'" data-chat="'+esc(x.id)+'"><span class="em">'+esc(x.emoji||'💬')+'</span><b>'+esc(x.name)+'</b><span class="cnt">'+ns.length+'</span></div>';
+  }).join('')+'<div class="nt-ph">Los chats se crean en el celular.</div></div><div class="nt-der"><div class="nt-hd"><h2>'+esc((c.emoji||'')+' '+c.name)+'</h2>'+
+    (esRMP?(rid?'<span class="nt-ph">Doc RMP vinculado ✓ (se actualiza al sincronizar)</span>':'<button id="btnRMP">🔗 Vincular el Doc RMP</button>'):'')+
+    '</div><div class="nt-lista" id="ntLista">';
+  var last='';
+  vivasDe(chatSel).forEach(function(n){
+    var d=iso(new Date(n.ts)); if(d!==last){ var dd=desdeIso(d); h+='<div class="nt-dia">'+(esHoy(dd)?'Hoy':DIAS[dowLun(dd)]+' '+dd.getDate()+' de '+MESES[dd.getMonth()])+'</div>'; last=d; }
+    var hecha=esRMP&&n.hecho>0;
+    h+='<div class="nt-bub'+(hecha?' hecha':'')+'" style="--c:'+esc(n.color||'transparent')+'">'+
+      (esRMP?'<button class="nt-chk" data-tog="'+n.id+'" title="Hecho">'+(hecha?'✓':'')+'</button>':'')+
+      (n.media||[]).map(function(m){
+        if(!m.driveId) return '<div class="nt-ph">'+(m.type==='photo'?'📷 foto':'🎤 audio')+' (aún no sube desde el celular)</div>';
+        return m.type==='photo'?'<img data-drive="'+esc(m.driveId)+'" data-mime="'+esc(m.mime||'image/jpeg')+'" alt="📷 cargando…">'
+          :'<audio controls data-drive="'+esc(m.driveId)+'" data-mime="'+esc(m.mime||'audio/webm')+'"></audio>';
+      }).join('')+
+      (n.text?'<div class="nt-tx">'+(n.emoji?esc(n.emoji)+' ':'')+esc(n.text)+'</div>':'')+
+      '<div class="nt-pie"><span>'+new Date(n.ts).toLocaleTimeString('es-PE',{hour:'numeric',minute:'2-digit',hour12:true})+'</span>'+
+      '<a data-ed="'+n.id+'">editar</a>'+(esRMP?'':'<a data-rmp="'+n.id+'">→ RMP</a>')+'<a data-del="'+n.id+'">borrar</a></div></div>';
+  });
+  h+='</div><div class="nt-comp"><button id="btnFoto" title="Agregar foto">📷</button><input type="file" id="ntFoto" accept="image/*" multiple hidden>'+
+    '<textarea id="ntTexto" placeholder="'+(esRMP?'Nuevo pendiente: Tema: qué hacer… (Ctrl+Enter)':'Escribe una nota… (Ctrl+Enter)')+'">'+esc(borrador)+'</textarea><button id="btnEnviar">Enviar</button></div></div></div>';
+  var main=document.getElementById('main'); main.innerHTML=h;
+  var lista=document.getElementById('ntLista'); lista.scrollTop=lista.scrollHeight;
+  var ta=document.getElementById('ntTexto');
+  ta.oninput=function(){borrador=ta.value;};
+  ta.onkeydown=function(e){if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();enviarNota();}};
+  document.getElementById('btnEnviar').onclick=enviarNota;
+  document.getElementById('btnFoto').onclick=function(){document.getElementById('ntFoto').click();};
+  document.getElementById('ntFoto').onchange=function(){subirFotos(this.files);this.value='';};
+  var br=document.getElementById('btnRMP'); if(br) br.onclick=function(){SyncDrive.vincularRMP();};
+  cargarMedios();
+}
+function cargarMedios(){
+  document.querySelectorAll('#ntLista [data-drive]').forEach(function(el){
+    var id=el.dataset.drive;
+    if(mediaURL[id]){el.src=mediaURL[id];return;}
+    SyncDrive.bajar(id,el.dataset.mime).then(function(b){mediaURL[id]=URL.createObjectURL(b);el.src=mediaURL[id];})
+      .catch(function(){ var t=document.createElement('div');t.className='nt-ph';t.textContent=(el.tagName==='IMG'?'📷':'🎤')+' toca 🔄 para conectar con Drive y verla';el.replaceWith(t); });
+  });
+}
+function enviarNota(){
+  var t=(document.getElementById('ntTexto').value||'').trim(); if(!t) return;
+  Nucleo.poner(doc.notes,{id:Nucleo.uid(),chat:chatSel,ts:Date.now(),text:chatSel===Nucleo.RMP_CHAT?t.replace(/\s+/g,' '):t,media:[],emoji:'',color:''});
+  borrador=''; guardar(); render();
+}
+async function subirFotos(files){
+  for(var i=0;i<files.length;i++){
+    try{ var m=await SyncDrive.subirFoto(files[i]);
+      Nucleo.poner(doc.notes,{id:Nucleo.uid(),chat:chatSel,ts:Date.now(),text:'',media:[m],emoji:'',color:''}); guardar(); render(); }
+    catch(e){ banner('No se pudo subir la foto ('+(e.message||e)+'). Conecta con Drive (🔄) e intenta de nuevo.',false); return; }
+  }
+}
+document.getElementById('main').addEventListener('click',function(e){
+  if(vista!=='notas') return;
+  var t=e.target, id;
+  var ch=t.closest('[data-chat]'); if(ch){chatSel=ch.dataset.chat;localStorage.setItem('planificador_chat',chatSel);borrador='';render();return;}
+  if((id=t.dataset.tog)){var n=vivasDe(chatSel).filter(function(x){return x.id===id;})[0];if(n){Nucleo.poner(doc.notes,Object.assign({},n,{hecho:n.hecho>0?null:Date.now()}));guardar();render();}return;}
+  if((id=t.dataset.ed)){var n2=vivasDe(chatSel).filter(function(x){return x.id===id;})[0];if(!n2)return;var nt=prompt('Editar nota:',n2.text||'');if(nt===null)return;Nucleo.poner(doc.notes,Object.assign({},n2,{text:nt}));guardar();render();return;}
+  if((id=t.dataset.rmp)){var n3=vivasDe(chatSel).filter(function(x){return x.id===id;})[0];if(!n3||!(n3.text||'').trim())return;
+    Nucleo.poner(doc.notes,{id:Nucleo.uid(),chat:Nucleo.RMP_CHAT,ts:Date.now(),text:n3.text.trim().replace(/\s+/g,' '),media:[],emoji:'',color:''});guardar();banner('📋 Enviado al RMP.',false);return;}
+  if((id=t.dataset.del)){if(!confirm('¿Borrar esta nota? (queda recuperable en el respaldo)'))return;Nucleo.borrar(doc.notes,id);guardar();render();return;}
+  if(t.tagName==='IMG'&&t.closest('.nt-bub')) window.open(t.src,'_blank');
+});
 
 /* ============ Modal ============ */
 var editando=null;
@@ -1200,6 +1304,7 @@ document.getElementById('tabDia').onclick=function(){vista='dia';render();};
 document.getElementById('tabSem').onclick=function(){vista='sem';render();};
 document.getElementById('tabMes').onclick=function(){vista='mes';mesVista=new Date(sel);render();};
 document.getElementById('tabSql').onclick=function(){vista='sql';render();};
+document.getElementById('tabNotas').onclick=function(){vista='notas';render();};
 document.getElementById('irHoy').onclick=function(){sel=new Date();mesMini=new Date();mesVista=new Date();render();};
 document.getElementById('prev').onclick=function(){
   if(vista==='mes'){mesVista=new Date(mesVista.getFullYear(),mesVista.getMonth()-1,1);sel=new Date(mesVista);}
@@ -1452,7 +1557,17 @@ window.SyncDrive=(function(){
         catch(e){ if(String(e.message).indexOf('404')<0) throw e; I={}; ls(K.ids,null); throw new Error('reintentar'); }
       }
       if(remoto&&remoto.schema!==2) throw new Error('El archivo de Drive no tiene el formato esperado; no lo toqué.');
-      var mezcla=Nucleo.fusionar(doc,remoto||Nucleo.nuevo());
+      var mezcla=Nucleo.asegurarRMP(Nucleo.fusionar(doc,remoto||Nucleo.nuevo()));
+      var rid=mezcla.extra&&mezcla.extra.rmpDocId&&mezcla.extra.rmpDocId.id, avisoRMP='';
+      if(rid){
+        try{
+          var rr=await Nucleo.rmpSincronizar(mezcla,{
+            exportar:function(){return api('drive/v3/files/'+rid+'/export?mimeType=text%2Fhtml').then(function(r){return r.text();});},
+            escribir:function(html){return api('upload/drive/v3/files/'+rid+'?uploadType=media',{method:'PATCH',headers:{'Content-Type':'text/html; charset=UTF-8'},body:html});}
+          });
+          if(rr.importadas||rr.cambiadas||rr.hechas) avisoRMP='📋 Doc RMP: '+[rr.importadas&&rr.importadas+' nuevo(s)',rr.cambiadas&&rr.cambiadas+' cambiado(s)',rr.hechas&&rr.hechas+' marcado(s) hecho(s)'].filter(Boolean).join(', ')+'.';
+        }catch(e){ var me=String(e&&e.message||e); if(me==='offline'||me==='sin_sesion') throw e; avisoRMP='📋 RMP: '+me; }
+      }
       var texto=JSON.stringify(Object.assign(Nucleo.datos(mezcla),{guardado:Date.now(),por:'planificador'}));
       if(!I.archivo) I.archivo=await subirNuevo(ARCHIVO,I.carpeta,texto);
       else if(canon(remoto)!==canon(mezcla)) await actualizar(I.archivo,texto);
@@ -1468,6 +1583,7 @@ window.SyncDrive=(function(){
       ls(K.firma,canon(mezcla));ls(K.ult,String(Date.now()));
       guardar();render();
       reposo();
+      if(avisoRMP) banner(avisoRMP,false);
     }catch(e){
       var m=String(e&&e.message||e);
       if(m==='reintentar'){ocupado=false;return sincronizar(interactivo);}
@@ -1499,7 +1615,51 @@ window.SyncDrive=(function(){
     reposo();
     if(valido())sincronizar(false);
   }
-  return {sincronizar:sincronizar,cambio:cambio,iniciar:iniciar,desconectar:desconectar};
+  /* Fotos y audios: archivos en Agendapp/medios/ (los sube el celular o esta página). */
+  async function bajar(id,mime){
+    if(!valido()) throw new Error('sin_sesion');
+    var b=await (await api('drive/v3/files/'+id+'?alt=media')).blob();
+    return mime?new Blob([b],{type:mime}):b;
+  }
+  async function achicar(f){
+    try{ var im=await createImageBitmap(f); var k=Math.min(1,1600/Math.max(im.width,im.height));
+      var c=document.createElement('canvas');c.width=Math.round(im.width*k);c.height=Math.round(im.height*k);c.getContext('2d').drawImage(im,0,0,c.width,c.height);
+      var r=await new Promise(function(res){c.toBlob(res,'image/jpeg',.8);}); return r&&r.size<f.size?r:f; }catch(e){return f;}
+  }
+  async function subirFoto(f){
+    await token(true);
+    var I=JSON.parse(ls(K.ids)||'{}');
+    if(!I.carpeta) I.carpeta=(await buscar(CARPETA,'root',true))||(await crearCarpeta(CARPETA,'root'));
+    if(!I.medios) I.medios=(await buscar('medios',I.carpeta,true))||(await crearCarpeta('medios',I.carpeta));
+    ls(K.ids,JSON.stringify(I));
+    var b=await achicar(f), k=Nucleo.uid(), mime=b.type||'image/jpeg';
+    var fd=new FormData();
+    fd.append('metadata',new Blob([JSON.stringify({name:k+'.jpg',parents:[I.medios]})],{type:'application/json'}));
+    fd.append('file',b);
+    var j=await (await api('upload/drive/v3/files?uploadType=multipart&fields=id',{method:'POST',body:fd})).json();
+    return {k:k,type:'photo',driveId:j.id,mime:mime,size:b.size};
+  }
+  /* Vincular el Doc RMP: Google pide elegirlo una vez con su selector (así la app solo ve ESE Doc). */
+  var PICKER_KEY='planificador_picker_key', APP_ID='1015586213379';
+  function cargarScript(src){return new Promise(function(res,rej){var s=document.createElement('script');s.src=src;s.onload=res;s.onerror=function(){rej(new Error('offline'));};document.head.appendChild(s);});}
+  async function vincularRMP(){
+    var key=ls(PICKER_KEY);
+    if(!key){ key=(prompt('Pega la "clave de API" del selector de Google (Google Cloud → Credenciales). Se guarda solo en este navegador.')||'').trim(); if(!key) return; ls(PICKER_KEY,key); }
+    try{
+      await token(true);
+      if(!(window.google&&google.picker)){ if(!window.gapi) await cargarScript('https://apis.google.com/js/api.js'); await new Promise(function(r){gapi.load('picker',r);}); }
+      var vista=new google.picker.DocsView(google.picker.ViewId.DOCUMENTS).setMode(google.picker.DocsViewMode.LIST).setQuery('Resumen Matutino Pendientes');
+      new google.picker.PickerBuilder().addView(vista).setOAuthToken(tok).setDeveloperKey(key).setAppId(APP_ID).setLocale('es')
+        .setTitle('Elige el Doc «Resumen Matutino Pendientes (RMP)»')
+        .setCallback(function(d){
+          if(d.action!==google.picker.Action.PICKED) return;
+          var id=d.docs[0].id; doc.extra=doc.extra||{}; doc.extra.rmpDocId={id:id,t:Date.now()};
+          guardar(); banner('Doc RMP vinculado. Importando sus pendientes…',false); sincronizar(true);
+        }).build().setVisible(true);
+    }catch(e){ banner('No se pudo abrir el selector de Google ('+(e.message||e)+'). Si la clave está mal, bórrala en Ajustes → Google Drive.',true); }
+  }
+  function olvidarClave(){ls(PICKER_KEY,null);banner('Clave del selector borrada.',false);}
+  return {sincronizar:sincronizar,cambio:cambio,iniciar:iniciar,desconectar:desconectar,bajar:bajar,subirFoto:subirFoto,vincularRMP:vincularRMP,olvidarClave:olvidarClave};
 })();
 
 /* ============ Arranque ============ */
@@ -1513,6 +1673,7 @@ chequearBackup();
 initRedimensionado();
 tick();render();
 SyncDrive.iniciar();
+document.getElementById('btnOlvidarClave').onclick=SyncDrive.olvidarClave;
 setInterval(tick,10000);
 setInterval(revisarAvisos,20000);
 setInterval(function(){if(esHoy(sel) && vista!=='sql')render();},300000);
