@@ -397,13 +397,31 @@ function escH(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
    El texto se guarda tal cual lo escribes; el formato es solo al mostrarlo. */
 var WA = [['\\*', 'b'], ['_', 'i'], ['~', 's']];
 function waRe(m) { return new RegExp('(^|[\\s(¡¿"\'«>])' + m + '(?=\\S)([^\\n]*?\\S)' + m + '(?=$|[\\s.,;:!?)"\'»<])', 'gm'); }
-function waHtml(t) {
-  var s = escH(String(t || '')).replace(/^([ \t]*)[*\-•][ \t]+/gm, '$1• ');
+/* Enlaces: se muestran como <a>; la puntuación final no es parte del enlace. */
+var URL_RE = /(\bhttps?:\/\/[^\s<>"']+|\bwww\.[^\s<>"']+)/gi;
+function limpiarUrl(u) { return u.replace(/[.,;:!?)\]}»"']+$/, ''); }
+function hrefDe(u) { return /^www\./i.test(u) ? 'https://' + u : u; }
+function primerEnlace(t) { var m = String(t || '').match(URL_RE); return m ? hrefDe(limpiarUrl(m[0])) : null; }
+function formatoWA(s) {   // s ya escapado y sin enlaces
+  s = s.replace(/(^|[\s(¡¿"'«>])\*\*(?=\S)([^\n]*?\S)\*\*(?=$|[\s.,;:!?)"'»<])/gm, '$1<b>$2</b>');   // **negrita** (Markdown)
   WA.forEach(function (p) { s = s.replace(waRe(p[0]), '$1<' + p[1] + '>$2</' + p[1] + '>'); });
   return s;
 }
+function waHtml(t) {
+  // Viñetas: "* ", "- " o "• " al inicio de línea (con o sin espacios antes) se ven como "• ".
+  var txt = String(t || '').replace(/^[ \t]*[*\-•](?:[ \t]+|$)/gm, '• ');
+  var out = '', last = 0, m;
+  URL_RE.lastIndex = 0;
+  while ((m = URL_RE.exec(txt))) {
+    var u = limpiarUrl(m[0]);
+    out += formatoWA(escH(txt.slice(last, m.index)));
+    out += '<a href="' + escH(hrefDe(u)).replace(/"/g, '&quot;') + '" target="_blank" rel="noopener">' + escH(u) + '</a>';
+    last = m.index + u.length; URL_RE.lastIndex = last;
+  }
+  return out + formatoWA(escH(txt.slice(last)));
+}
 function waPlano(t) {
-  var s = String(t || '');
+  var s = String(t || '').replace(/(^|[\s(¡¿"'«>])\*\*(?=\S)([^\n]*?\S)\*\*(?=$|[\s.,;:!?)"'»<])/gm, '$1$2');
   WA.forEach(function (p) { s = s.replace(waRe(p[0]), '$1$2'); });
   return s;
 }
@@ -413,8 +431,9 @@ function continuarLista(ta) {
   var v = ta.value, c = ta.selectionStart;
   if (c < 1 || v[c - 1] !== '\n' || ta.selectionEnd !== c) return false;
   var ini = v.lastIndexOf('\n', c - 2) + 1, linea = v.slice(ini, c - 1), m, sig = null;
-  if ((m = /^(\s*)(\d+)([.)])\s+(.*)$/.exec(linea))) sig = { vacia: !m[4].trim(), txt: m[1] + (+m[2] + 1) + m[3] + ' ' };
-  else if ((m = /^(\s*)([*\-•])\s+(.*)$/.exec(linea))) sig = { vacia: !m[3].trim(), txt: m[1] + m[2] + ' ' };
+  // Tolerante: el teclado del celular a veces quita el espacio final o agrega uno al inicio.
+  if ((m = /^\s*(\d+)([.)])(?:\s+(.*))?$/.exec(linea))) sig = { vacia: !(m[3] || '').trim(), txt: (+m[1] + 1) + m[2] + ' ' };
+  else if ((m = /^\s*([*\-•])(?:\s+(.*))?$/.exec(linea))) sig = { vacia: !(m[2] || '').trim(), txt: m[1] + ' ' };
   if (!sig) return false;
   if (sig.vacia) { ta.value = v.slice(0, ini) + v.slice(c); ta.selectionStart = ta.selectionEnd = ini; }
   else { ta.value = v.slice(0, c) + sig.txt + v.slice(c); ta.selectionStart = ta.selectionEnd = c + sig.txt.length; }
@@ -490,7 +509,7 @@ var N = {
   desdeAgendaV1: desdeAgendaV1, aAgendaV1: aAgendaV1, desdePlanificador: desdePlanificador, aPlanificador: aPlanificador,
   importar: importar, lunADom: lunADom, domALun: domALun,
   RMP_CHAT: RMP_CHAT, asegurarRMP: asegurarRMP, rmpVivas: rmpVivas, rmpLimpio: rmpLimpio, rmpAHtml: rmpAHtml, rmpDesdeHtml: rmpDesdeHtml, rmpSincronizar: rmpSincronizar,
-  waHtml: waHtml, waPlano: waPlano, continuarLista: continuarLista
+  waHtml: waHtml, waPlano: waPlano, continuarLista: continuarLista, primerEnlace: primerEnlace
 };
 if (typeof module !== 'undefined' && module.exports) module.exports = N; else raiz.Nucleo = N;
 })(typeof window !== 'undefined' ? window : this);
